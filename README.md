@@ -1,181 +1,181 @@
 # Mantis — BrowserMonitor
 
-Hak Cipta © 2026 SRVEI. Seluruh hak dilindungi.
+Copyright © 2026 SRVEI. All rights reserved.
 
-Mantis adalah kumpulan program kecil untuk Windows yang memantau judul jendela browser di komputer lokal. Ketika judul jendela mengandung kata kunci tertentu, program menjalankan sebuah aksi. Proyek ini dibuat untuk tujuan pembelajaran pemrograman C++ dan Windows API, serta sebagai alat bantu pengendalian diri (*self-control*) pada perangkat milik sendiri.
+Mantis is a small set of Windows programs that monitor browser window titles on the local computer. When a window title contains one of a configured set of keywords, the program performs an action. The project was created for learning C++ and the Windows API, and as a self-control aid on devices you own.
 
-Sebelum mengunduh, meng-compile, memasang, atau menggunakan program ini, bacalah seluruh dokumen ini, khususnya bagian **Peringatan** dan **Penafian Tanggung Jawab**.
+Before downloading, compiling, installing, or using this software, read this entire document, especially the **Warnings** and **Disclaimer of Liability** sections.
 
-## Daftar Isi
+## Table of Contents
 
-1. Gambaran Umum
-2. Struktur Proyek
-3. Cara Kerja
-4. Persyaratan Sistem
-5. Kompilasi
-6. Instalasi dan Penghapusan Autostart
-7. Konfigurasi
-8. Peringatan Penting
-9. Penggunaan yang Diperbolehkan dan Dilarang
-10. Penafian Tanggung Jawab
-11. Hak Cipta dan Lisensi
-12. Privasi dan Data
-13. Pelaporan Masalah
+1. Overview
+2. Project Structure
+3. How It Works
+4. System Requirements
+5. Building
+6. Installing and Removing Autostart
+7. Configuration
+8. Important Warnings
+9. Permitted and Prohibited Use
+10. Disclaimer of Liability
+11. Copyright and License
+12. Privacy and Data
+13. Reporting Issues
 
-## 1. Gambaran Umum
+## 1. Overview
 
-Proyek ini terdiri dari dua program:
+The project consists of two programs:
 
-- **BrowserMonitor.exe** — program utama yang berjalan di latar belakang. Program ini memeriksa judul jendela browser setiap 500 milidetik.
-- **main.exe** — installer kecil yang mendaftarkan BrowserMonitor ke Windows Task Scheduler agar berjalan otomatis setiap kali pengguna login.
+- **BrowserMonitor.exe** is the main program. It runs in the background and checks browser window titles every 500 milliseconds.
+- **main.exe** is a small installer that registers BrowserMonitor with Windows Task Scheduler so it starts automatically every time the user logs in.
 
-Browser yang dikenali: Google Chrome, Microsoft Edge, Mozilla Firefox, Brave, Opera, dan Vivaldi.
+Supported browsers: Google Chrome, Microsoft Edge, Mozilla Firefox, Brave, Opera, and Vivaldi.
 
-## 2. Struktur Proyek
+## 2. Project Structure
 
 ```text
 Mantis/
-├── main.cpp                       Installer/uninstaller autostart
-├── BrowserMonitor.exe             Hasil build BrowserMonitor
-├── README.md                      Dokumen ini
+├── main.cpp                       Autostart installer/uninstaller
+├── BrowserMonitor.exe             BrowserMonitor build output
+├── README.md                      This document
 └── modules/
-    ├── BrowserMonitor.cpp         Source code program pemantau
-    ├── BrowserMonitor.manifest    Manifest (meminta hak administrator)
-    └── BrowserMonitor.rc          Resource script yang memuat manifest
+    ├── BrowserMonitor.cpp         Monitor source code
+    ├── BrowserMonitor.manifest    Manifest (requests administrator rights)
+    └── BrowserMonitor.rc          Resource script that embeds the manifest
 ```
 
-## 3. Cara Kerja
+## 3. How It Works
 
-1. BrowserMonitor menelusuri semua jendela yang terlihat di desktop.
-2. Untuk setiap jendela, program memeriksa apakah prosesnya adalah salah satu browser yang dikenali.
-3. Judul jendela dibandingkan dengan daftar kata kunci. Perbandingan tidak membedakan huruf besar dan kecil.
-4. Jika ada kecocokan dan masa jeda (*cooldown*) untuk kata kunci tersebut sudah lewat, program menjalankan aksi.
-5. Aksi bawaan: menulis file `detection.txt` di folder program, lalu membukanya dengan Notepad.
+1. BrowserMonitor enumerates all visible windows on the desktop.
+2. For each window, it checks whether the owning process is one of the supported browsers.
+3. The window title is compared against the keyword list. Matching is case-insensitive.
+4. If a keyword matches and its cooldown period has elapsed, the program performs an action.
+5. Default action: write a `detection.txt` file in the program's folder and open it in Notepad.
 
-Program **hanya membaca judul jendela**. Program tidak membaca isi halaman, riwayat browser, cookie, kata sandi, atau ketikan keyboard, dan tidak mengirim data apa pun melalui jaringan.
+The program **only reads window titles**. It does not read page contents, browsing history, cookies, passwords, or keystrokes, and it does not send any data over the network.
 
-## 4. Persyaratan Sistem
+## 4. System Requirements
 
-- Windows 10 atau Windows 11, 64-bit.
-- Hak administrator untuk memasang autostart.
-- Untuk meng-compile: MinGW-w64 (misalnya `x86_64-w64-mingw32-g++` di Linux) atau Microsoft Visual C++.
+- Windows 10 or Windows 11, 64-bit.
+- Administrator rights to install the autostart task.
+- To build: MinGW-w64 (for example `x86_64-w64-mingw32-g++` on Linux) or Microsoft Visual C++.
 
-## 5. Kompilasi
+## 5. Building
 
-Contoh kompilasi silang dari Linux (misalnya Fedora) menggunakan MinGW-w64:
+Example cross-compilation from Linux (for example Fedora) using MinGW-w64:
 
 ```bash
-# BrowserMonitor (dengan manifest administrator)
+# BrowserMonitor (with the administrator manifest)
 x86_64-w64-mingw32-windres modules/BrowserMonitor.rc -O coff -o BrowserMonitor.res
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -static \
     -o BrowserMonitor.exe modules/BrowserMonitor.cpp BrowserMonitor.res
 
-# Installer autostart
+# Autostart installer
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -static \
     -o main.exe main.cpp -lshell32
 ```
 
-## 6. Instalasi dan Penghapusan Autostart
+## 6. Installing and Removing Autostart
 
-### Memasang
+### Installing
 
-1. Letakkan `main.exe` dan `BrowserMonitor.exe` di **folder yang sama** dan di lokasi permanen. Task Scheduler menyimpan path lengkap, sehingga memindahkan folder akan memutus autostart.
-2. Klik dua kali `main.exe`, lalu setujui permintaan UAC.
-3. BrowserMonitor langsung berjalan dan akan berjalan lagi otomatis sekitar 30 detik setelah setiap login.
+1. Place `main.exe` and `BrowserMonitor.exe` in the **same folder**, in a permanent location. Task Scheduler stores the full path, so moving the folder breaks autostart.
+2. Double-click `main.exe` and approve the UAC prompt.
+3. BrowserMonitor starts immediately and will start again automatically about 30 seconds after every login.
 
-Detail teknis: `main.exe` membuat scheduled task bernama `BrowserMonitor` dengan pemicu *at logon*, hak tertinggi (`/RL HIGHEST`), dan mode interaktif (`/IT`).
+Technical details: `main.exe` creates a scheduled task named `BrowserMonitor` with an at-logon trigger, highest privileges (`/RL HIGHEST`), and interactive mode (`/IT`).
 
-### Memeriksa
+### Checking
 
 ```bat
 schtasks /Query /TN BrowserMonitor
 ```
 
-### Menghapus
+### Removing
 
-Jalankan dari Command Prompt:
+Run from Command Prompt:
 
 ```bat
 main.exe uninstall
 ```
 
-Perintah ini menghentikan BrowserMonitor dan menghapus scheduled task. Sebagai alternatif, task dapat dihapus manual melalui aplikasi **Task Scheduler** Windows.
+This stops BrowserMonitor and deletes the scheduled task. Alternatively, the task can be deleted manually in the Windows **Task Scheduler** app.
 
-## 7. Konfigurasi
+## 7. Configuration
 
-Konfigurasi dilakukan langsung di `modules/BrowserMonitor.cpp`, lalu program di-compile ulang:
+Configuration is done directly in `modules/BrowserMonitor.cpp`, after which the program must be rebuilt:
 
-- `KEYWORDS` — daftar kata kunci yang dipantau.
-- `COOLDOWN_SECONDS` — jeda minimum sebelum kata kunci yang sama memicu aksi lagi (bawaan 10 detik).
-- `MONITOR_INTERVAL_MS` — interval pemeriksaan (bawaan 500 milidetik).
-- `ExecuteAction()` — aksi yang dijalankan ketika kata kunci terdeteksi.
+- `KEYWORDS`: the list of keywords to watch for.
+- `COOLDOWN_SECONDS`: minimum delay before the same keyword can trigger the action again (default 10 seconds).
+- `MONITOR_INTERVAL_MS`: polling interval (default 500 milliseconds).
+- `ExecuteAction()`: the action performed when a keyword is detected.
 
-## 8. Peringatan Penting
+## 8. Important Warnings
 
-> **PERINGATAN:** Program ini berjalan dengan hak administrator dan dapat berjalan otomatis setiap kali komputer digunakan. Gunakan hanya pada perangkat yang Anda miliki atau yang Anda berwenang kelola, dan hanya dengan sepengetahuan setiap orang yang menggunakan perangkat tersebut.
+> **WARNING:** This program runs with administrator rights and can start automatically every time the computer is used. Use it only on devices you own or are authorized to manage, and only with the knowledge of every person who uses that device.
 
-- Memasang perangkat lunak pemantau pada perangkat orang lain **tanpa izin** dapat melanggar hukum, termasuk namun tidak terbatas pada Undang-Undang Nomor 11 Tahun 2008 tentang Informasi dan Transaksi Elektronik beserta perubahannya, Undang-Undang Nomor 27 Tahun 2022 tentang Pelindungan Data Pribadi, serta peraturan serupa di negara lain.
-- Jangan memodifikasi program ini untuk menyembunyikan keberadaannya, mengumpulkan data pribadi, merekam aktivitas, atau mengirim data ke pihak lain.
-- Program ini disediakan apa adanya dan belum melalui audit keamanan. Program yang berjalan dengan hak administrator dapat berdampak pada stabilitas sistem. Uji terlebih dahulu di lingkungan yang aman, misalnya mesin virtual.
-- Perangkat lunak antivirus dapat menandai program yang memantau jendela lain dan berjalan otomatis. Jangan menonaktifkan perlindungan keamanan pada perangkat yang bukan milik Anda.
+- Installing monitoring software on another person's device **without permission** may be illegal. Applicable laws include, but are not limited to, Indonesia's Law No. 11 of 2008 on Electronic Information and Transactions (UU ITE) and its amendments, Law No. 27 of 2022 on Personal Data Protection (UU PDP), and similar laws in other countries.
+- Do not modify this program to hide its presence, collect personal data, record activity, or send data to third parties.
+- This software is provided as is and has not undergone a security audit. Programs running with administrator rights can affect system stability. Test it first in a safe environment, such as a virtual machine.
+- Antivirus software may flag programs that monitor other windows and start automatically. Do not disable security protection on devices you do not own.
 
-## 9. Penggunaan yang Diperbolehkan dan Dilarang
+## 9. Permitted and Prohibited Use
 
-### Diperbolehkan
+### Permitted
 
-- Pembelajaran pemrograman C++, Windows API, dan Task Scheduler.
-- Alat bantu pengendalian diri pada perangkat milik sendiri, misalnya pengingat untuk mengurangi waktu di media sosial.
-- Pengawasan pada perangkat yang Anda kelola secara sah (misalnya perangkat keluarga atau perangkat kerja milik organisasi), **dengan pemberitahuan yang jelas** kepada pengguna dan sesuai hukum serta kebijakan yang berlaku.
+- Learning C++, the Windows API, and Task Scheduler.
+- Self-control on your own device, for example as a reminder to spend less time on social media.
+- Supervision of devices you lawfully manage (for example family devices or organization-owned work devices), **with clear notice** to their users and in compliance with applicable laws and policies.
 
-### Dilarang
+### Prohibited
 
-- Memasang program pada perangkat orang lain tanpa izin atau sepengetahuan pemiliknya maupun penggunanya.
-- Menggunakan program untuk memata-matai, menguntit, melecehkan, atau mengintimidasi seseorang.
-- Memodifikasi program menjadi *malware*, *spyware*, *stalkerware*, atau perangkat lunak berbahaya lainnya.
-- Menggunakan program untuk tindakan apa pun yang melanggar hukum, hak privasi, atau ketentuan layanan pihak ketiga.
+- Installing the program on another person's device without the permission or knowledge of its owner or users.
+- Using the program to spy on, stalk, harass, or intimidate anyone.
+- Modifying the program into malware, spyware, stalkerware, or any other harmful software.
+- Using the program for any activity that violates the law, privacy rights, or third-party terms of service.
 
-## 10. Penafian Tanggung Jawab
+## 10. Disclaimer of Liability
 
-PERANGKAT LUNAK INI DISEDIAKAN "SEBAGAIMANA ADANYA" (*AS IS*), TANPA JAMINAN APA PUN, BAIK TERSURAT MAUPUN TERSIRAT, TERMASUK NAMUN TIDAK TERBATAS PADA JAMINAN KELAYAKAN UNTUK DIPERDAGANGKAN, KESESUAIAN UNTUK TUJUAN TERTENTU, DAN KETIADAAN PELANGGARAN.
+THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
 
-Dengan mengunduh, meng-compile, memasang, memodifikasi, atau menggunakan perangkat lunak ini, Anda menyatakan bahwa:
+By downloading, compiling, installing, modifying, or using this software, you acknowledge that:
 
-1. Anda telah membaca, memahami, dan menyetujui seluruh isi dokumen ini.
-2. Anda bertanggung jawab penuh dan sendiri atas cara Anda menggunakan perangkat lunak ini, termasuk kepatuhan terhadap seluruh hukum dan peraturan yang berlaku di wilayah Anda.
-3. Pengembang **tidak bertanggung jawab** atas penyalahgunaan perangkat lunak ini, baik dalam bentuk aslinya maupun setelah dimodifikasi oleh pihak lain.
-4. Dalam keadaan apa pun, pengembang atau pemegang hak cipta tidak bertanggung jawab atas klaim, kerusakan, kehilangan data, gangguan sistem, kerugian finansial, tuntutan hukum, atau kewajiban lain, baik dalam tindakan kontrak, perbuatan melawan hukum, maupun lainnya, yang timbul dari, berkaitan dengan, atau sehubungan dengan perangkat lunak ini atau penggunaannya.
-5. Segala akibat dari penggunaan yang melanggar hukum, melanggar privasi orang lain, atau bertentangan dengan dokumen ini menjadi tanggung jawab sepenuhnya pengguna.
+1. You have read, understood, and agree to the entire contents of this document.
+2. You are solely and fully responsible for how you use this software, including compliance with all laws and regulations that apply in your jurisdiction.
+3. The developer is **not responsible** for any misuse of this software, whether in its original form or after modification by others.
+4. In no event shall the developer or copyright holder be liable for any claim, damages, data loss, system disruption, financial loss, legal action, or other liability, whether in an action of contract, tort, or otherwise, arising from, out of, or in connection with this software or its use.
+5. All consequences of use that violates the law, infringes on the privacy of others, or contradicts this document are the sole responsibility of the user.
 
-Penafian ini berlaku sejauh diizinkan oleh hukum yang berlaku. Jika ada bagian dari penafian ini yang dinyatakan tidak berlaku oleh hukum, bagian lainnya tetap berlaku.
+This disclaimer applies to the fullest extent permitted by applicable law. If any part of this disclaimer is held unenforceable, the remaining parts remain in effect.
 
-## 11. Hak Cipta dan Lisensi
+## 11. Copyright and License
 
-Hak Cipta © 2026 SRVEI. Seluruh hak dilindungi.
+Copyright © 2026 SRVEI. All rights reserved.
 
-Seluruh source code, hasil build, dan dokumentasi dalam repositori ini dilindungi hak cipta. Repositori ini saat ini **tidak** menyertakan lisensi sumber terbuka. Artinya:
+All source code, build outputs, and documentation in this repository are protected by copyright. This repository currently does **not** include an open-source license. This means:
 
-- Anda boleh melihat source code dan melakukan *fork* di GitHub sesuai Ketentuan Layanan GitHub.
-- Anda tidak boleh menyalin, mendistribusikan ulang, menjual, atau menerbitkan ulang perangkat lunak ini, seluruhnya maupun sebagian, tanpa izin tertulis dari pemegang hak cipta.
-- Penggunaan pribadi untuk keperluan belajar diperbolehkan, dengan tetap tunduk pada bagian Peringatan dan Penafian Tanggung Jawab di atas.
+- You may view the source code and fork it on GitHub as permitted by the GitHub Terms of Service.
+- You may not copy, redistribute, sell, or republish this software, in whole or in part, without written permission from the copyright holder.
+- Personal use for learning purposes is permitted, subject to the Warnings and Disclaimer of Liability sections above.
 
-Nama produk dan merek dagang pihak ketiga yang disebut dalam dokumen ini (Windows, Chrome, Edge, Firefox, Brave, Opera, Vivaldi, YouTube, Facebook, Instagram) adalah milik pemiliknya masing-masing. Penyebutannya hanya untuk keperluan identifikasi dan tidak menunjukkan afiliasi atau dukungan.
+Third-party product names and trademarks mentioned in this document (Windows, Chrome, Edge, Firefox, Brave, Opera, Vivaldi, YouTube, Facebook, Instagram) belong to their respective owners. They are mentioned for identification only and do not imply affiliation or endorsement.
 
-## 12. Privasi dan Data
+## 12. Privacy and Data
 
-Dalam bentuk aslinya, BrowserMonitor:
+In its original form, BrowserMonitor:
 
-- tidak mengirim data apa pun melalui internet;
-- tidak menyimpan riwayat judul jendela;
-- hanya menulis satu file, `detection.txt`, berisi kata kunci terakhir yang terdeteksi, dan file tersebut ditimpa setiap kali ada deteksi baru.
+- does not send any data over the internet;
+- does not keep a history of window titles;
+- writes only one file, `detection.txt`, containing the most recently detected keyword, and overwrites it on every new detection.
 
-Jika Anda memodifikasi program sehingga mengumpulkan atau menyimpan data, Anda bertanggung jawab memastikan kepatuhan terhadap peraturan pelindungan data pribadi yang berlaku.
+If you modify the program so that it collects or stores data, you are responsible for complying with applicable personal data protection regulations.
 
-## 13. Pelaporan Masalah
+## 13. Reporting Issues
 
-Laporkan bug atau pertanyaan melalui halaman **Issues** repositori ini di GitHub: <https://github.com/SRVEI/Mantis/issues>.
+Report bugs or questions through the repository's **Issues** page on GitHub: <https://github.com/SRVEI/Mantis/issues>.
 
-Jika Anda menemukan perangkat lunak ini disalahgunakan atau dipasang di perangkat Anda tanpa izin, hapus scheduled task `BrowserMonitor` melalui Task Scheduler, lalu hapus file programnya.
+If you find this software being misused or installed on your device without permission, delete the `BrowserMonitor` scheduled task in Task Scheduler and then delete the program files.
 
 ---
 
-Hak Cipta © 2026 SRVEI. Seluruh hak dilindungi.
+Copyright © 2026 SRVEI. All rights reserved.
