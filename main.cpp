@@ -1,0 +1,164 @@
+// main.cpp - Installer autostart untuk BrowserMonitor.exe
+//
+// Cara pakai (letakkan main.exe satu folder dengan BrowserMonitor.exe):
+//   main.exe            -> daftarkan BrowserMonitor agar jalan setiap login, lalu jalankan sekarang
+//   main.exe uninstall  -> hentikan dan hapus autostart
+//
+// BrowserMonitor butuh hak administrator (requireAdministrator), sehingga
+// registry Run tidak bisa dipakai (Windows melewatkan program yang butuh
+// elevasi di sana). Solusinya Task Scheduler dengan /RL HIGHEST: berjalan
+// otomatis dengan hak admin saat login, tanpa prompt UAC.
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shellapi.h>
+
+#include <string>
+#include <vector>
+
+namespace {
+
+const wchar_t* TASK_NAME = L"BrowserMonitor";
+const wchar_t* MONITOR_EXE = L"BrowserMonitor.exe";
+const wchar_t* APP_TITLE = L"BrowserMonitor Setup";
+
+std::wstring ExeDirectory() {
+    wchar_t path[MAX_PATH]{};
+    const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) return L"";
+
+    std::wstring dir(path, length);
+    const size_t separator = dir.find_last_of(L"\\/");
+    if (separator == std::wstring::npos) return L"";
+    dir.resize(separator + 1);
+    return dir;
+}
+
+bool IsElevated() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return false;
+
+    TOKEN_ELEVATION elevation{};
+    DWORD size = 0;
+    const bool ok = GetTokenInformation(
+        token, TokenElevation, &elevation, sizeof(elevation), &size
+    ) != FALSE;
+    CloseHandle(token);
+    return ok && elevation.TokenIsElevated != 0;
+}
+
+// Jalankan ulang program ini dengan hak admin (memunculkan UAC sekali).
+bool RelaunchElevated(const std::wstring& arguments) {
+    wchar_t self[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, self, MAX_PATH) == 0) return false;
+
+    SHELLEXECUTEINFOW info{};
+    info.cbSize = sizeof(info);
+    info.lpVerb = L"runas";
+    info.lpFile = self;
+    info.lpParameters = arguments.empty() ? nullptr : arguments.c_str();
+    info.nShow = SW_SHOWNORMAL;
+    return ShellExecuteExW(&info) != FALSE;
+}
+
+// Jalankan schtasks.exe tanpa jendela dan kembalikan exit code-nya.
+DWORD RunSchtasks(const std::wstring& arguments) {
+    std::wstring commandLine = L"schtasks.exe " + arguments;
+    std::vector<wchar_t> buffer(commandLine.begin(), commandLine.end());
+    buffer.push_back(L'\0');
+
+    STARTUPINFOW startupInfo{};
+    startupInfo.cb = sizeof(startupInfo);
+    PROCESS_INFORMATION processInfo{};
+
+    if (!CreateProcessW(nullptr, buffer.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, nullptr,
+                        &startupInfo, &processInfo))
+        return GetLastError();
+
+    WaitForSingleObject(processInfo.hProcess, INFINITE);
+    DWORD exitCode = 1;
+    GetExitCodeProcess(processInfo.hProcess, &exitCode);
+    CloseHandle(processInfo.hThread);
+    CloseHandle(processInfo.hProcess);
+    return exitCode;
+}
+
+int Install() {
+    const std::wstring monitorPath = ExeDirectory() + MONITOR_EXE;
+
+    if (GetFileAttributesW(monitorPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        MessageBoxW(nullptr,
+            (L"File tidak ditemukan:\n" + monitorPath +
+             L"\n\nLetakkan main.exe satu folder dengan BrowserMonitor.exe.").c_str(),
+            APP_TITLE, MB_ICONERROR);
+        return 1;
+    }
+
+    // /SC ONLOGON : jalan setiap user login (setelah laptop menyala)
+    // /RL HIGHEST : jalan dengan hak admin tanpa prompt UAC
+    // /IT         : hanya saat user login interaktif (butuh akses ke jendela desktop)
+    // /DELAY      : tunggu 30 detik agar desktop siap
+    // /F          : timpa task lama bila sudah ada
+    const std::wstring createArgs =
+        std::wstring(L"/Create /F /TN \"") + TASK_NAME + L"\""
+        L" /TR \"\\\"" + monitorPath + L"\\\"\""
+        L" /SC ONLOGON /RL HIGHEST /IT /DELAY 0000:30";
+
+    const DWORD result = RunSchtasks(createArgs);
+    if (result != 0) {
+        MessageBoxW(nullptr,
+            (L"Gagal membuat scheduled task (kode " +
+             std::to_wstring(result) + L").").c_str(),
+            APP_TITLE, MB_ICONERROR);
+        return 1;
+    }
+
+    // Jalankan sekarang juga, tanpa perlu restart.
+    RunSchtasks(std::wstring(L"/Run /TN \"") + TASK_NAME + L"\"");
+
+    MessageBoxW(nullptr,
+        L"BrowserMonitor akan berjalan otomatis setiap login,\n"
+        L"dan sudah dijalankan sekarang.\n\n"
+        L"Untuk menghapus: main.exe uninstall",
+        APP_TITLE, MB_ICONINFORMATION);
+    return 0;
+}
+
+int Uninstall() {
+    RunSchtasks(std::wstring(L"/End /TN \"") + TASK_NAME + L"\"");
+    const DWORD result =
+        RunSchtasks(std::wstring(L"/Delete /F /TN \"") + TASK_NAME + L"\"");
+
+    if (result != 0) {
+        MessageBoxW(nullptr,
+            L"Task tidak ditemukan atau gagal dihapus.",
+            APP_TITLE, MB_ICONWARNING);
+        return 1;
+    }
+
+    MessageBoxW(nullptr,
+        L"Autostart BrowserMonitor sudah dihapus dan prosesnya dihentikan.",
+        APP_TITLE, MB_ICONINFORMATION);
+    return 0;
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int) {
+    const std::wstring arguments = commandLine ? commandLine : L"";
+    const bool uninstall = arguments.find(L"uninstall") != std::wstring::npos;
+
+    if (!IsElevated()) {
+        if (!RelaunchElevated(arguments)) {
+            MessageBoxW(nullptr,
+                L"Butuh hak administrator untuk mengatur autostart.",
+                APP_TITLE, MB_ICONERROR);
+            return 1;
+        }
+        return 0;
+    }
+
+    return uninstall ? Uninstall() : Install();
+}
