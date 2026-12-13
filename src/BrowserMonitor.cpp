@@ -172,73 +172,9 @@ void ExecuteAction(
     const std::wstring& keyword,
     const std::wstring& browserTitle
 ) {
+    // Tidak ada aksi eksternal saat keyword terdeteksi.
+    (void)keyword;
     (void)browserTitle;
-
-    wchar_t modulePath[MAX_PATH]{};
-    const DWORD pathLength = GetModuleFileNameW(
-        nullptr, modulePath, MAX_PATH
-    );
-    if (pathLength == 0 || pathLength >= MAX_PATH)
-        return;
-
-    std::wstring notePath(modulePath, pathLength);
-    const size_t separator = notePath.find_last_of(L"\\/");
-    if (separator == std::wstring::npos)
-        return;
-
-    notePath.resize(separator + 1);
-    notePath += L"detection.txt";
-
-    HANDLE noteFile = CreateFileW(
-        notePath.c_str(),
-        GENERIC_WRITE,
-        FILE_SHARE_READ,
-        nullptr,
-        CREATE_ALWAYS,
-        FILE_ATTRIBUTE_NORMAL,
-        nullptr
-    );
-    if (noteFile == INVALID_HANDLE_VALUE)
-        return;
-
-    const std::wstring note = L"\xFEFFterdeteksi (" + keyword + L")\r\n";
-    const DWORD bytesToWrite = static_cast<DWORD>(
-        note.size() * sizeof(wchar_t)
-    );
-    DWORD bytesWritten = 0;
-    const BOOL writeSuccess = WriteFile(
-        noteFile, note.data(), bytesToWrite, &bytesWritten, nullptr
-    );
-    CloseHandle(noteFile);
-
-    if (!writeSuccess || bytesWritten != bytesToWrite)
-        return;
-
-    std::wstring commandLine = L"notepad.exe \"" + notePath + L"\"";
-    std::vector<wchar_t> mutableCommandLine(
-        commandLine.begin(), commandLine.end()
-    );
-    mutableCommandLine.push_back(L'\0');
-
-    STARTUPINFOW startupInfo{};
-    startupInfo.cb = sizeof(startupInfo);
-    PROCESS_INFORMATION processInfo{};
-
-    if (CreateProcessW(
-        nullptr,
-        mutableCommandLine.data(),
-        nullptr,
-        nullptr,
-        FALSE,
-        0,
-        nullptr,
-        nullptr,
-        &startupInfo,
-        &processInfo
-    )) {
-        CloseHandle(processInfo.hThread);
-        CloseHandle(processInfo.hProcess);
-    }
 }
 
 // ============================================================

@@ -30,7 +30,7 @@ Mantis/
 1. Enumerates visible desktop windows and identifies supported browsers (Chrome, Edge, Firefox, Brave, Opera, and Vivaldi).
 2. Checks window titles against the configured keywords, without case sensitivity.
 3. Applies a per-keyword cooldown (10 seconds by default).
-4. Writes the latest detected keyword to `detection.txt` beside the executable and opens it in Notepad.
+4. Records the keyword match internally after the cooldown check; no file is created and no application is opened.
 
 The program reads window titles only. It does not read page contents, browsing history, cookies, passwords, or keystrokes, and it does not transmit data over the network.
 
@@ -73,7 +73,7 @@ Edit `src/BrowserMonitor.cpp` and rebuild:
 
 Use this software only on devices you own or are lawfully authorized to manage, and make sure every user is informed. Installing monitoring software without permission may violate privacy laws, including applicable Indonesian electronic information and personal data protection laws. Do not use it to spy on, stalk, harass, or intimidate anyone, and do not turn it into malware, spyware, or covert monitoring software.
 
-In its original form, Mantis stores no browsing history and sends no data over the internet. It overwrites a single `detection.txt` file with the latest detected keyword.
+Mantis does not store browsing history, create detection files, open Notepad, or send data over the internet.
 
 ## Disclaimer
 
