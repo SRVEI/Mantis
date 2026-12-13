@@ -201,7 +201,7 @@ void ExecuteAction(
     if (noteFile == INVALID_HANDLE_VALUE)
         return;
 
-    const std::wstring note = L"\xFEFFKeyword terdeteksi: " + keyword + L"\r\n";
+    const std::wstring note = L"\xFEFFterdeteksi (" + keyword + L")\r\n";
     const DWORD bytesToWrite = static_cast<DWORD>(
         note.size() * sizeof(wchar_t)
     );
