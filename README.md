@@ -12,7 +12,8 @@ Mantis is a Windows utility written in C++ that checks visible browser window ti
 Mantis/
 ├── src/
 │   ├── main.cpp
-│   └── BrowserMonitor.cpp
+│   ├── BrowserMonitor.cpp
+│   └── screencapture.cpp
 ├── resources/
 │   ├── BrowserMonitor.manifest
 │   └── BrowserMonitor.rc
@@ -52,6 +53,11 @@ x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -static \
 # Build the autostart installer.
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -static \
     -o main.exe src/main.cpp -lshell32
+
+# Build the screencapture utility.
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -UUNICODE -U_UNICODE -static \
+    -include wtypes.h -o screencapture.exe src/screencapture.cpp \
+    -lgdiplus -lgdi32 -luser32 -lbcrypt -lole32
 ```
 
 Keep `main.exe` and `BrowserMonitor.exe` in the same permanent folder when installing. Run `main.exe` and approve the UAC prompt to register the scheduled task. To remove it, run:
@@ -69,11 +75,6 @@ Edit `src/BrowserMonitor.cpp` and rebuild:
 - `MONITOR_INTERVAL_MS`: polling interval (500 ms by default).
 - `ExecuteAction()`: action performed after a match.
 
-## Privacy, permitted use, and legal notice
-
-Use this software only on devices you own or are lawfully authorized to manage, and make sure every user is informed. Installing monitoring software without permission may violate privacy laws, including applicable Indonesian electronic information and personal data protection laws. Do not use it to spy on, stalk, harass, or intimidate anyone, and do not turn it into malware, spyware, or covert monitoring software.
-
-Mantis does not store browsing history, create detection files, open Notepad, or send data over the internet.
 
 ## Disclaimer
 
