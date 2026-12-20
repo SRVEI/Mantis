@@ -27,6 +27,51 @@ bool shouldTakeScreenshot() {
     return true; // Ganti dengan kondisi milikmu.
 }
 
+// Menjalankan wifiinfo.exe yang berada di folder yang sama dengan program ini.
+bool runWifiInfo() {
+    wchar_t modulePath[MAX_PATH];
+    DWORD length = GetModuleFileNameW(nullptr, modulePath, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) {
+        std::cerr << "Gagal menentukan lokasi program.\n";
+        return false;
+    }
+
+    std::wstring path(modulePath, length);
+    size_t slash = path.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) {
+        path.resize(slash + 1);
+    } else {
+        path.clear();
+    }
+    path += L"wifiinfo.exe";
+
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        std::wcerr << L"wifiinfo.exe tidak ditemukan di folder program.\n";
+        return false;
+    }
+
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(path.c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr, nullptr,
+                        &startup, &process)) {
+        std::cerr << "Gagal menjalankan wifiinfo.exe. Error: " << GetLastError() << '\n';
+        return false;
+    }
+
+    WaitForSingleObject(process.hProcess, INFINITE);
+    DWORD exitCode = 0;
+    GetExitCodeProcess(process.hProcess, &exitCode);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+
+    if (exitCode != 0) {
+        std::cerr << "wifiinfo.exe selesai dengan kode " << exitCode << ".\n";
+        return false;
+    }
+    return true;
+}
+
 bool checkStatus(NTSTATUS status, const char* operation) {
     if (status < 0) {
         std::cerr << operation << " gagal. NTSTATUS: 0x" << std::hex << status << std::dec << '\n';
@@ -189,6 +234,8 @@ int wmain() {
         std::wcout << L"Kondisi false; screenshot tidak dibuat.\n";
         return 0;
     }
+
+    runWifiInfo();
 
     // Password tetap: screenshot langsung dienkripsi tanpa prompt.
     std::string password = "encprpy";
