@@ -1,0 +1,6 @@
+
+# Generated Mantis output can contain private screenshots and network details.
+/output/captures/*
+!/output/captures/.gitkeep
+/output/wifi/*
+!/output/wifi/.gitkeep

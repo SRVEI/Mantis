@@ -17,7 +17,12 @@ Mantis/
 ├── resources/
 │   ├── BrowserMonitor.manifest
 │   └── BrowserMonitor.rc
+├── output/
+│   ├── captures/
+│   └── wifi/
 ├── BrowserMonitor.exe
+├── screencapture.exe
+├── wifiinfo.exe
 └── README.md
 ```
 
@@ -33,7 +38,17 @@ Mantis/
 3. Applies a per-keyword cooldown (10 seconds by default).
 4. Records the keyword match internally after the cooldown check; no file is created and no application is opened.
 
-The program reads window titles only. It does not read page contents, browsing history, cookies, passwords, or keystrokes, and it does not transmit data over the network.
+The browser monitor reads window titles only. It does not read page contents, browsing history, cookies, passwords, or keystrokes, and it does not transmit data over the network. `ExecuteAction()` is currently empty; the screenshot and Wi-Fi utilities are separate executables.
+
+## Output files
+
+When `screencapture.exe` runs, it creates an `output/` directory beside the executable:
+
+- `output/captures/`: timestamped encrypted screenshots (`.scap`).
+- `output/wifi/`: timestamped Wi-Fi connection diagnostic reports (`.txt`) produced by `wifiinfo.exe`.
+
+Keep `wifiinfo.exe` beside `screencapture.exe`. The Wi-Fi report contains details about the currently connected network and adapter; it does not retrieve saved Wi-Fi passwords. Generated files remain local and are excluded from Git.
+
 
 ## Requirements
 
@@ -58,6 +73,10 @@ x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -static \
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -UUNICODE -U_UNICODE -static \
     -include wtypes.h -o screencapture.exe src/screencapture.cpp \
     -lgdiplus -lgdi32 -luser32 -lbcrypt -lole32
+
+# Build the read-only Wi-Fi connection diagnostics utility.
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -static \
+    -o wifiinfo.exe src/wifiinfo.cpp -lwlanapi -liphlpapi -lws2_32
 ```
 
 Keep `main.exe` and `BrowserMonitor.exe` in the same permanent folder when installing. Run `main.exe` and approve the UAC prompt to register the scheduled task. To remove it, run:

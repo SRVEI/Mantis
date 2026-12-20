@@ -27,46 +27,130 @@ bool shouldTakeScreenshot() {
     return true; // Ganti dengan kondisi milikmu.
 }
 
-// Menjalankan wifiinfo.exe yang berada di folder yang sama dengan program ini.
-bool runWifiInfo() {
-    wchar_t modulePath[MAX_PATH];
-    DWORD length = GetModuleFileNameW(nullptr, modulePath, MAX_PATH);
-    if (length == 0 || length >= MAX_PATH) {
+bool getExecutableDirectory(std::wstring& directory) {
+    wchar_t modulePath[MAX_PATH]{};
+    const DWORD length = GetModuleFileNameW(nullptr, modulePath, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) return false;
+
+    directory.assign(modulePath, length);
+    const size_t slash = directory.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) return false;
+    directory.resize(slash + 1);
+    return true;
+}
+
+bool ensureDirectory(const std::wstring& path) {
+    if (CreateDirectoryW(path.c_str(), nullptr)) return true;
+    if (GetLastError() != ERROR_ALREADY_EXISTS) return false;
+
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES &&
+           (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+bool createOutputDirectories(std::wstring& capturesDirectory,
+                             std::wstring& wifiDirectory) {
+    std::wstring executableDirectory;
+    if (!getExecutableDirectory(executableDirectory)) return false;
+
+    const std::wstring outputDirectory = executableDirectory + L"output";
+    capturesDirectory = outputDirectory + L"\\captures";
+    wifiDirectory = outputDirectory + L"\\wifi";
+
+    return ensureDirectory(outputDirectory) &&
+           ensureDirectory(capturesDirectory) &&
+           ensureDirectory(wifiDirectory);
+}
+
+std::wstring makeTimestamp() {
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+
+    wchar_t timestamp[32]{};
+    swprintf_s(timestamp, L"%04u%02u%02u_%02u%02u%02u",
+        now.wYear, now.wMonth, now.wDay,
+        now.wHour, now.wMinute, now.wSecond);
+    return timestamp;
+}
+
+// Saves read-only Wi-Fi connection diagnostics to output/wifi.
+// stdout and stderr are redirected to the report file.
+bool runWifiInfo(const std::wstring& wifiDirectory) {
+    std::wstring executableDirectory;
+    if (!getExecutableDirectory(executableDirectory)) {
         std::cerr << "Gagal menentukan lokasi program.\n";
         return false;
     }
 
-    std::wstring path(modulePath, length);
-    size_t slash = path.find_last_of(L"\\/");
-    if (slash != std::wstring::npos) {
-        path.resize(slash + 1);
-    } else {
-        path.clear();
-    }
-    path += L"wifiinfo.exe";
-
+    const std::wstring path = executableDirectory + L"wifiinfo.exe";
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
         std::wcerr << L"wifiinfo.exe tidak ditemukan di folder program.\n";
         return false;
     }
 
+    const std::wstring reportPath =
+        wifiDirectory + L"\\wifi-info_" + makeTimestamp() + L".txt";
+
+    SECURITY_ATTRIBUTES security{};
+    security.nLength = sizeof(security);
+    security.bInheritHandle = TRUE;
+
+    HANDLE report = CreateFileW(reportPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+        &security, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (report == INVALID_HANDLE_VALUE) {
+        std::wcerr << L"Tidak dapat membuat laporan Wi-Fi: " << reportPath << L"\n";
+        return false;
+    }
+
+    HANDLE nullInput = CreateFileW(L"NUL", GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, &security,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (nullInput == INVALID_HANDLE_VALUE) {
+        CloseHandle(report);
+        DeleteFileW(reportPath.c_str());
+        std::cerr << "Gagal membuka input NUL.\n";
+        return false;
+    }
+
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    startup.wShowWindow = SW_HIDE;
+    startup.hStdInput = nullInput;
+    startup.hStdOutput = report;
+    startup.hStdError = report;
+
     PROCESS_INFORMATION process{};
-    if (!CreateProcessW(path.c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr, nullptr,
-                        &startup, &process)) {
-        std::cerr << "Gagal menjalankan wifiinfo.exe. Error: " << GetLastError() << '\n';
+    const BOOL started = CreateProcessW(path.c_str(), nullptr,
+        nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
+        &startup, &process);
+
+    CloseHandle(nullInput);
+
+    if (!started) {
+        const DWORD error = GetLastError();
+        const std::string message =
+            "Failed to start wifiinfo.exe. Windows error: " +
+            std::to_string(error) + "\n";
+        DWORD written = 0;
+        WriteFile(report, message.data(), static_cast<DWORD>(message.size()),
+                  &written, nullptr);
+        CloseHandle(report);
+        std::cerr << message;
         return false;
     }
 
     WaitForSingleObject(process.hProcess, INFINITE);
-    DWORD exitCode = 0;
+    DWORD exitCode = 1;
     GetExitCodeProcess(process.hProcess, &exitCode);
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
+    FlushFileBuffers(report);
+    CloseHandle(report);
 
+    std::wcout << L"Wi-Fi report saved: " << reportPath << L"\n";
     if (exitCode != 0) {
-        std::cerr << "wifiinfo.exe selesai dengan kode " << exitCode << ".\n";
+        std::cerr << "wifiinfo.exe exited with code " << exitCode << ".\n";
         return false;
     }
     return true;
@@ -235,7 +319,16 @@ int wmain() {
         return 0;
     }
 
-    runWifiInfo();
+    std::wstring capturesDirectory;
+    std::wstring wifiDirectory;
+    if (!createOutputDirectories(capturesDirectory, wifiDirectory)) {
+        std::cerr << "Tidak dapat membuat folder output.\n";
+        return 1;
+    }
+
+    if (!runWifiInfo(wifiDirectory)) {
+        std::cerr << "Laporan Wi-Fi tidak berhasil dibuat.\n";
+    }
 
     // Password tetap: screenshot langsung dienkripsi tanpa prompt.
     std::string password = "encprpy";
@@ -260,25 +353,29 @@ int wmain() {
         return 1;
     }
 
-    if (!CreateDirectoryW(L"captures", nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
-        std::cerr << "Tidak dapat membuat folder captures.\n";
+    const std::wstring filename =
+        capturesDirectory + L"\\screenshot_" + makeTimestamp() + L".scap";
+
+    if (encrypted.size() > std::numeric_limits<DWORD>::max()) {
+        std::cerr << "Screenshot output is too large.\n";
         return 1;
     }
 
-    SYSTEMTIME now{};
-    GetLocalTime(&now);
-    wchar_t filename[128];
-    swprintf_s(filename, L"captures\\screenshot_%04u%02u%02u_%02u%02u%02u.scap",
-        now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
-
-    std::ofstream file(filename, std::ios::binary);
-    if (!file) {
-        std::wcerr << L"Tidak dapat membuat file hasil.\n";
+    HANDLE outputFile = CreateFileW(filename.c_str(), GENERIC_WRITE, 0, nullptr,
+        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (outputFile == INVALID_HANDLE_VALUE) {
+        std::wcerr << L"Tidak dapat membuat file hasil: " << filename << L"\n";
         return 1;
     }
-    file.write(reinterpret_cast<const char*>(encrypted.data()), static_cast<std::streamsize>(encrypted.size()));
-    file.close();
-    if (!file) {
+
+    DWORD written = 0;
+    const BOOL writeSuccess = WriteFile(outputFile, encrypted.data(),
+        static_cast<DWORD>(encrypted.size()), &written, nullptr);
+    const BOOL flushSuccess = writeSuccess && FlushFileBuffers(outputFile);
+    CloseHandle(outputFile);
+
+    if (!flushSuccess || written != encrypted.size()) {
+        DeleteFileW(filename.c_str());
         std::wcerr << L"Gagal menulis file hasil.\n";
         return 1;
     }
