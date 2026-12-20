@@ -13,7 +13,8 @@ Mantis/
 ├── src/
 │   ├── main.cpp
 │   ├── BrowserMonitor.cpp
-│   └── screencapture.cpp
+│   ├── screencapture.cpp
+│   └── wifiinfo.cpp
 ├── resources/
 │   ├── BrowserMonitor.manifest
 │   └── BrowserMonitor.rc
@@ -58,7 +59,17 @@ x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -static \
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -UUNICODE -U_UNICODE -static \
     -include wtypes.h -o screencapture.exe src/screencapture.cpp \
     -lgdiplus -lgdi32 -luser32 -lbcrypt -lole32
+
+# Build the Wi-Fi diagnostics utility.
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -static \
+    -o wifiinfo.exe src/wifiinfo.cpp -lwlanapi -liphlpapi -lws2_32
 ```
+
+## Wi-Fi diagnostics
+
+`wifiinfo.exe` is a read-only console tool that reports the wireless network the machine is currently connected to: interface name and GUID, state, SSID, BSSID, profile name, signal quality, receive/transmit rates, PHY type, authentication and cipher, radio frequency and channel, RSSI, and the adapter's IPv4/IPv6 addresses, gateway, and DNS servers.
+
+It queries only the active connection through the Windows WLAN API. It does not list saved profiles and does not read or display Wi-Fi passwords.
 
 Keep `main.exe` and `BrowserMonitor.exe` in the same permanent folder when installing. Run `main.exe` and approve the UAC prompt to register the scheduled task. To remove it, run:
 
