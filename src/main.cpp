@@ -51,7 +51,8 @@ bool IsElevated() {
 // Jalankan ulang program ini dengan hak admin (memunculkan UAC sekali).
 bool RelaunchElevated(const std::wstring& arguments) {
     wchar_t self[MAX_PATH]{};
-    if (GetModuleFileNameW(nullptr, self, MAX_PATH) == 0) return false;
+    const DWORD length = GetModuleFileNameW(nullptr, self, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) return false;
 
     SHELLEXECUTEINFOW info{};
     info.cbSize = sizeof(info);
@@ -64,7 +65,19 @@ bool RelaunchElevated(const std::wstring& arguments) {
 
 // Jalankan schtasks.exe tanpa jendela dan kembalikan exit code-nya.
 DWORD RunSchtasks(const std::wstring& arguments) {
-    std::wstring commandLine = L"schtasks.exe " + arguments;
+    std::vector<wchar_t> systemDirectory(MAX_PATH);
+    const UINT length = GetSystemDirectoryW(
+        systemDirectory.data(), static_cast<UINT>(systemDirectory.size()));
+    if (length == 0) {
+        const DWORD error = GetLastError();
+        return error == ERROR_SUCCESS ? ERROR_PATH_NOT_FOUND : error;
+    }
+    if (length >= systemDirectory.size()) return ERROR_INSUFFICIENT_BUFFER;
+
+    std::wstring executable(systemDirectory.data(), length);
+    executable += L"\\schtasks.exe";
+
+    const std::wstring commandLine = L"\"" + executable + L"\" " + arguments;
     std::vector<wchar_t> buffer(commandLine.begin(), commandLine.end());
     buffer.push_back(L'\0');
 
@@ -72,23 +85,41 @@ DWORD RunSchtasks(const std::wstring& arguments) {
     startupInfo.cb = sizeof(startupInfo);
     PROCESS_INFORMATION processInfo{};
 
-    if (!CreateProcessW(nullptr, buffer.data(), nullptr, nullptr, FALSE,
+    if (!CreateProcessW(executable.c_str(), buffer.data(), nullptr, nullptr, FALSE,
                         CREATE_NO_WINDOW, nullptr, nullptr,
                         &startupInfo, &processInfo))
         return GetLastError();
 
-    WaitForSingleObject(processInfo.hProcess, INFINITE);
+    const DWORD waitResult = WaitForSingleObject(processInfo.hProcess, INFINITE);
     DWORD exitCode = 1;
-    GetExitCodeProcess(processInfo.hProcess, &exitCode);
+    if (waitResult == WAIT_OBJECT_0) {
+        if (!GetExitCodeProcess(processInfo.hProcess, &exitCode)) {
+            exitCode = GetLastError();
+            if (exitCode == ERROR_SUCCESS) exitCode = 1;
+        }
+    } else {
+        exitCode = GetLastError();
+        if (exitCode == ERROR_SUCCESS) exitCode = 1;
+    }
+
     CloseHandle(processInfo.hThread);
     CloseHandle(processInfo.hProcess);
     return exitCode;
 }
 
 int Install() {
-    const std::wstring monitorPath = ExeDirectory() + MONITOR_EXE;
+    const std::wstring executableDirectory = ExeDirectory();
+    if (executableDirectory.empty()) {
+        MessageBoxW(nullptr,
+            L"Tidak dapat menentukan folder instalasi.",
+            APP_TITLE, MB_ICONERROR);
+        return 1;
+    }
 
-    if (GetFileAttributesW(monitorPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    const std::wstring monitorPath = executableDirectory + MONITOR_EXE;
+    const DWORD monitorAttributes = GetFileAttributesW(monitorPath.c_str());
+    if (monitorAttributes == INVALID_FILE_ATTRIBUTES ||
+        (monitorAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
         MessageBoxW(nullptr,
             (L"File tidak ditemukan:\n" + monitorPath +
              L"\n\nLetakkan main.exe satu folder dengan BrowserMonitor.exe.").c_str(),
@@ -116,11 +147,22 @@ int Install() {
     }
 
     // Jalankan sekarang juga, tanpa perlu restart.
-    RunSchtasks(std::wstring(L"/Run /TN \"") + TASK_NAME + L"\"");
+    const DWORD runResult =
+        RunSchtasks(std::wstring(L"/Run /TN \"") + TASK_NAME + L"\"");
+    if (runResult != 0) {
+        MessageBoxW(nullptr,
+            (L"Scheduled task berhasil dibuat, tetapi BrowserMonitor "
+             L"gagal dijalankan sekarang (kode " +
+             std::to_wstring(runResult) +
+             L"). Program tetap dijadwalkan untuk login berikutnya.\n\n"
+             L"Untuk menghapus: main.exe uninstall").c_str(),
+            APP_TITLE, MB_ICONWARNING);
+        return 0;
+    }
 
     MessageBoxW(nullptr,
         L"BrowserMonitor akan berjalan otomatis setiap login,\n"
-        L"dan sudah dijalankan sekarang.\n\n"
+        L"dan berhasil dijalankan sekarang.\n\n"
         L"Untuk menghapus: main.exe uninstall",
         APP_TITLE, MB_ICONINFORMATION);
     return 0;
@@ -148,7 +190,7 @@ int Uninstall() {
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int) {
     const std::wstring arguments = commandLine ? commandLine : L"";
-    const bool uninstall = arguments.find(L"uninstall") != std::wstring::npos;
+    const bool uninstall = arguments == L"uninstall";
 
     if (!IsElevated()) {
         if (!RelaunchElevated(arguments)) {
