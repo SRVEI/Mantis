@@ -3,7 +3,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <gdiplus.h>
-#include <bcrypt.h>
 #include <objidl.h>
 #include <iostream>
 #include <vector>
@@ -13,15 +12,9 @@
 #include <cstdlib>
 
 #pragma comment(lib, "gdiplus.lib")
-#pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "ole32.lib")
 
 using namespace Gdiplus;
-
-static constexpr ULONG SALT_SIZE = 16;
-static constexpr ULONG NONCE_SIZE = 12;
-static constexpr ULONG TAG_SIZE = 16;
-static constexpr ULONG ITERATIONS = 300000;
 
 bool shouldTakeScreenshot() {
     return true; // Ganti dengan kondisi milikmu.
@@ -121,7 +114,11 @@ bool runWifiInfo(const std::wstring& wifiDirectory) {
     startup.hStdError = report;
 
     PROCESS_INFORMATION process{};
-    const BOOL started = CreateProcessW(path.c_str(), nullptr,
+    const std::wstring commandLine = L"\"" + path + L"\"";
+    std::vector<wchar_t> commandBuffer(commandLine.begin(), commandLine.end());
+    commandBuffer.push_back(L'\0');
+
+    const BOOL started = CreateProcessW(path.c_str(), commandBuffer.data(),
         nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
         &startup, &process);
 
@@ -153,98 +150,6 @@ bool runWifiInfo(const std::wstring& wifiDirectory) {
         std::cerr << "wifiinfo.exe exited with code " << exitCode << ".\n";
         return false;
     }
-    return true;
-}
-
-bool checkStatus(NTSTATUS status, const char* operation) {
-    if (status < 0) {
-        std::cerr << operation << " gagal. NTSTATUS: 0x" << std::hex << status << std::dec << '\n';
-        return false;
-    }
-    return true;
-}
-
-bool randomBytes(BYTE* output, ULONG size) {
-    return checkStatus(BCryptGenRandom(nullptr, output, size, BCRYPT_USE_SYSTEM_PREFERRED_RNG), "BCryptGenRandom");
-}
-
-bool deriveKey(const std::string& password, const BYTE* salt, BYTE* key) {
-    BCRYPT_ALG_HANDLE algorithm = nullptr;
-    NTSTATUS status = BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG);
-    if (!checkStatus(status, "BCryptOpenAlgorithmProvider")) return false;
-
-    status = BCryptDeriveKeyPBKDF2(
-        algorithm,
-        reinterpret_cast<PUCHAR>(const_cast<char*>(password.data())),
-        static_cast<ULONG>(password.size()),
-        const_cast<PUCHAR>(salt), SALT_SIZE,
-        ITERATIONS, key, 32, 0);
-
-    BCryptCloseAlgorithmProvider(algorithm, 0);
-    return checkStatus(status, "BCryptDeriveKeyPBKDF2");
-}
-
-bool encryptAesGcm(const std::vector<BYTE>& plain, const std::string& password,
-                   std::vector<BYTE>& output) {
-    BYTE salt[SALT_SIZE]{}, nonce[NONCE_SIZE]{}, tag[TAG_SIZE]{}, key[32]{};
-    if (!randomBytes(salt, SALT_SIZE) || !randomBytes(nonce, NONCE_SIZE)) return false;
-    if (!deriveKey(password, salt, key)) return false;
-
-    BCRYPT_ALG_HANDLE algorithm = nullptr;
-    BCRYPT_KEY_HANDLE keyHandle = nullptr;
-    NTSTATUS status = BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_AES_ALGORITHM, nullptr, 0);
-    if (!checkStatus(status, "BCryptOpenAlgorithmProvider AES")) return false;
-
-    status = BCryptSetProperty(algorithm, BCRYPT_CHAINING_MODE,
-        reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_GCM)),
-        sizeof(BCRYPT_CHAIN_MODE_GCM), 0);
-    if (!checkStatus(status, "BCryptSetProperty")) {
-        BCryptCloseAlgorithmProvider(algorithm, 0);
-        return false;
-    }
-
-    DWORD keyObjectSize = 0, resultSize = 0;
-    status = BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH,
-        reinterpret_cast<PUCHAR>(&keyObjectSize), sizeof(keyObjectSize), &resultSize, 0);
-    if (!checkStatus(status, "BCryptGetProperty")) {
-        BCryptCloseAlgorithmProvider(algorithm, 0);
-        return false;
-    }
-
-    std::vector<BYTE> keyObject(keyObjectSize);
-    status = BCryptGenerateSymmetricKey(algorithm, &keyHandle, keyObject.data(), keyObjectSize, key, sizeof(key), 0);
-    SecureZeroMemory(key, sizeof(key));
-    if (!checkStatus(status, "BCryptGenerateSymmetricKey")) {
-        BCryptCloseAlgorithmProvider(algorithm, 0);
-        return false;
-    }
-
-    std::vector<BYTE> cipher(plain.size());
-    BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO authInfo;
-    BCRYPT_INIT_AUTH_MODE_INFO(authInfo);
-    authInfo.pbNonce = nonce;
-    authInfo.cbNonce = NONCE_SIZE;
-    authInfo.pbTag = tag;
-    authInfo.cbTag = TAG_SIZE;
-
-    ULONG written = 0;
-    status = BCryptEncrypt(keyHandle,
-        const_cast<PUCHAR>(plain.data()), static_cast<ULONG>(plain.size()),
-        &authInfo, nullptr, 0, cipher.data(), static_cast<ULONG>(cipher.size()), &written, 0);
-
-    BCryptDestroyKey(keyHandle);
-    BCryptCloseAlgorithmProvider(algorithm, 0);
-    if (!checkStatus(status, "BCryptEncrypt")) return false;
-    cipher.resize(written);
-
-    // File format: magic(8), iterations(4), salt(16), nonce(12), tag(16), ciphertext.
-    const BYTE magic[8] = {'S','C','R','E','E','N','1','\0'};
-    output.insert(output.end(), magic, magic + sizeof(magic));
-    for (int i = 0; i < 4; ++i) output.push_back(static_cast<BYTE>((ITERATIONS >> (i * 8)) & 0xff));
-    output.insert(output.end(), salt, salt + SALT_SIZE);
-    output.insert(output.end(), nonce, nonce + NONCE_SIZE);
-    output.insert(output.end(), tag, tag + TAG_SIZE);
-    output.insert(output.end(), cipher.begin(), cipher.end());
     return true;
 }
 
@@ -330,36 +235,29 @@ int wmain() {
         std::cerr << "Laporan Wi-Fi tidak berhasil dibuat.\n";
     }
 
-    // Password tetap: screenshot langsung dienkripsi tanpa prompt.
-    std::string password = "encprpy";
-
     ULONG_PTR gdiplusToken = 0;
     GdiplusStartupInput startup;
     if (GdiplusStartup(&gdiplusToken, &startup, nullptr) != Ok) {
         std::cerr << "GDI+ gagal dimulai.\n";
-        SecureZeroMemory(password.data(), password.size());
         return 1;
     }
 
-    std::vector<BYTE> png, encrypted;
-    bool success = capturePng(png);
-    if (success) success = encryptAesGcm(png, password, encrypted);
-
-    SecureZeroMemory(password.data(), password.size());
+    std::vector<BYTE> png;
+    const bool success = capturePng(png);
     GdiplusShutdown(gdiplusToken);
 
     if (!success) {
-        std::cerr << "Screenshot atau enkripsi gagal.\n";
+        std::cerr << "Screenshot PNG gagal dibuat.\n";
+        return 1;
+    }
+
+    if (png.size() > std::numeric_limits<DWORD>::max()) {
+        std::cerr << "Screenshot output is too large.\n";
         return 1;
     }
 
     const std::wstring filename =
-        capturesDirectory + L"\\screenshot_" + makeTimestamp() + L".scap";
-
-    if (encrypted.size() > std::numeric_limits<DWORD>::max()) {
-        std::cerr << "Screenshot output is too large.\n";
-        return 1;
-    }
+        capturesDirectory + L"\\screenshot_" + makeTimestamp() + L".png";
 
     HANDLE outputFile = CreateFileW(filename.c_str(), GENERIC_WRITE, 0, nullptr,
         CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -369,17 +267,17 @@ int wmain() {
     }
 
     DWORD written = 0;
-    const BOOL writeSuccess = WriteFile(outputFile, encrypted.data(),
-        static_cast<DWORD>(encrypted.size()), &written, nullptr);
+    const BOOL writeSuccess = WriteFile(outputFile, png.data(),
+        static_cast<DWORD>(png.size()), &written, nullptr);
     const BOOL flushSuccess = writeSuccess && FlushFileBuffers(outputFile);
     CloseHandle(outputFile);
 
-    if (!flushSuccess || written != encrypted.size()) {
+    if (!flushSuccess || written != png.size()) {
         DeleteFileW(filename.c_str());
-        std::wcerr << L"Gagal menulis file hasil.\n";
+        std::wcerr << L"Gagal menulis file PNG.\n";
         return 1;
     }
 
-    std::wcout << L"Screenshot berhasil dienkripsi: " << filename << L"\n";
+    std::wcout << L"Screenshot PNG saved (unencrypted): " << filename << L"\n";
     return 0;
 }

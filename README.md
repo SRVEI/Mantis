@@ -44,10 +44,10 @@ The browser monitor reads window titles only. It does not read page contents, br
 
 When `screencapture.exe` runs, it creates an `output/` directory beside the executable:
 
-- `output/captures/`: timestamped encrypted screenshots (`.scap`).
+- `output/captures/`: timestamped, unencrypted PNG screenshots (`.png`).
 - `output/wifi/`: timestamped Wi-Fi connection diagnostic reports (`.txt`) produced by `wifiinfo.exe`.
 
-Keep `wifiinfo.exe` beside `screencapture.exe`. The Wi-Fi report contains details about the currently connected network and adapter; it does not retrieve saved Wi-Fi passwords. Generated files remain local and are excluded from Git.
+Keep `wifiinfo.exe` beside `screencapture.exe`. The Wi-Fi report contains details about the currently connected network and adapter; it does not retrieve saved Wi-Fi passwords. Screenshots are ordinary, unencrypted PNG files and may contain sensitive information visible on the desktop. Generated files remain local and are excluded from Git.
 
 
 ## Requirements
@@ -72,7 +72,7 @@ x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -static \
 # Build the screencapture utility.
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -UUNICODE -U_UNICODE -static \
     -include wtypes.h -o screencapture.exe src/screencapture.cpp \
-    -lgdiplus -lgdi32 -luser32 -lbcrypt -lole32
+    -lgdiplus -lgdi32 -luser32 -lole32
 
 # Build the read-only Wi-Fi connection diagnostics utility.
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -static \
