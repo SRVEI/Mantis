@@ -11,8 +11,10 @@
 #include <limits>
 #include <cstdlib>
 
+#ifdef _MSC_VER
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "ole32.lib")
+#endif
 
 using namespace Gdiplus;
 
@@ -60,9 +62,9 @@ std::wstring makeTimestamp() {
     GetLocalTime(&now);
 
     wchar_t timestamp[32]{};
-    swprintf_s(timestamp, L"%04u%02u%02u_%02u%02u%02u",
+    swprintf_s(timestamp, L"%04u%02u%02u_%02u%02u%02u_%03u",
         now.wYear, now.wMonth, now.wDay,
-        now.wHour, now.wMinute, now.wSecond);
+        now.wHour, now.wMinute, now.wSecond, now.wMilliseconds);
     return timestamp;
 }
 
@@ -76,7 +78,9 @@ bool runWifiInfo(const std::wstring& wifiDirectory) {
     }
 
     const std::wstring path = executableDirectory + L"wifiinfo.exe";
-    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES ||
+        (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
         std::wcerr << L"wifiinfo.exe tidak ditemukan di folder program.\n";
         return false;
     }
@@ -137,13 +141,35 @@ bool runWifiInfo(const std::wstring& wifiDirectory) {
         return false;
     }
 
-    WaitForSingleObject(process.hProcess, INFINITE);
+    const DWORD waitResult = WaitForSingleObject(process.hProcess, INFINITE);
     DWORD exitCode = 1;
-    GetExitCodeProcess(process.hProcess, &exitCode);
+    DWORD processError = ERROR_SUCCESS;
+    bool processStatusOk = waitResult == WAIT_OBJECT_0;
+    if (processStatusOk) {
+        if (!GetExitCodeProcess(process.hProcess, &exitCode)) {
+            processError = GetLastError();
+            processStatusOk = false;
+        }
+    } else {
+        processError = waitResult == WAIT_FAILED ? GetLastError() : ERROR_GEN_FAILURE;
+    }
+
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
-    FlushFileBuffers(report);
+    const BOOL flushSuccess = FlushFileBuffers(report);
+    const DWORD flushError = flushSuccess ? ERROR_SUCCESS : GetLastError();
     CloseHandle(report);
+
+    if (!processStatusOk) {
+        std::cerr << "Could not verify wifiinfo.exe completion. Windows error: "
+                  << processError << "\n";
+        return false;
+    }
+    if (!flushSuccess) {
+        std::cerr << "Could not flush the Wi-Fi report. Windows error: "
+                  << flushError << "\n";
+        return false;
+    }
 
     std::wcout << L"Wi-Fi report saved: " << reportPath << L"\n";
     if (exitCode != 0) {
@@ -161,17 +187,31 @@ bool capturePng(std::vector<BYTE>& png) {
     if (width <= 0 || height <= 0) return false;
 
     HDC screen = GetDC(nullptr);
+    if (!screen) return false;
+
     HDC memory = CreateCompatibleDC(screen);
+    if (!memory) {
+        ReleaseDC(nullptr, screen);
+        return false;
+    }
+
     HBITMAP bitmap = CreateCompatibleBitmap(screen, width, height);
-    if (!screen || !memory || !bitmap) {
-        if (bitmap) DeleteObject(bitmap);
-        if (memory) DeleteDC(memory);
-        if (screen) ReleaseDC(nullptr, screen);
+    if (!bitmap) {
+        DeleteDC(memory);
+        ReleaseDC(nullptr, screen);
         return false;
     }
 
     HGDIOBJ old = SelectObject(memory, bitmap);
-    BOOL copied = BitBlt(memory, 0, 0, width, height, screen, x, y, SRCCOPY | CAPTUREBLT);
+    if (!old || old == HGDI_ERROR) {
+        DeleteObject(bitmap);
+        DeleteDC(memory);
+        ReleaseDC(nullptr, screen);
+        return false;
+    }
+
+    const BOOL copied = BitBlt(memory, 0, 0, width, height, screen, x, y,
+                               SRCCOPY | CAPTUREBLT);
     SelectObject(memory, old);
     ReleaseDC(nullptr, screen);
     DeleteDC(memory);
@@ -180,41 +220,61 @@ bool capturePng(std::vector<BYTE>& png) {
         return false;
     }
 
-    Bitmap image(bitmap, nullptr);
-    DeleteObject(bitmap);
     IStream* stream = nullptr;
-    if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream))) return false;
+    if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream))) {
+        DeleteObject(bitmap);
+        return false;
+    }
 
-    CLSID pngEncoder{};
-    UINT count = 0, bytes = 0;
-    GetImageEncodersSize(&count, &bytes);
-    std::vector<BYTE> encoderData(bytes);
-    bool found = false;
-    if (bytes && GetImageEncoders(count, bytes, reinterpret_cast<ImageCodecInfo*>(encoderData.data())) == Ok) {
-        auto* codecs = reinterpret_cast<ImageCodecInfo*>(encoderData.data());
-        for (UINT i = 0; i < count; ++i) {
-            if (wcscmp(codecs[i].MimeType, L"image/png") == 0) {
-                pngEncoder = codecs[i].Clsid;
-                found = true;
-                break;
+    bool success = false;
+    {
+        // Keep the source HBITMAP alive until the GDI+ Bitmap wrapper is destroyed.
+        Bitmap image(bitmap, nullptr);
+
+        CLSID pngEncoder{};
+        UINT count = 0, bytes = 0;
+        GetImageEncodersSize(&count, &bytes);
+        std::vector<BYTE> encoderData(bytes);
+        bool found = false;
+        if (bytes && GetImageEncoders(count, bytes,
+                reinterpret_cast<ImageCodecInfo*>(encoderData.data())) == Ok) {
+            auto* codecs = reinterpret_cast<ImageCodecInfo*>(encoderData.data());
+            for (UINT i = 0; i < count; ++i) {
+                if (wcscmp(codecs[i].MimeType, L"image/png") == 0) {
+                    pngEncoder = codecs[i].Clsid;
+                    found = true;
+                    break;
+                }
+            }
+        }
+
+        success = found && image.Save(stream, &pngEncoder, nullptr) == Ok;
+        if (success) {
+            STATSTG streamInfo{};
+            HGLOBAL handle = nullptr;
+            if (SUCCEEDED(stream->Stat(&streamInfo, STATFLAG_NONAME)) &&
+                SUCCEEDED(GetHGlobalFromStream(stream, &handle)) &&
+                streamInfo.cbSize.QuadPart <=
+                    static_cast<ULONGLONG>(std::numeric_limits<SIZE_T>::max())) {
+                const SIZE_T size = static_cast<SIZE_T>(streamInfo.cbSize.QuadPart);
+                const SIZE_T capacity = GlobalSize(handle);
+                void* data = GlobalLock(handle);
+                if (data && size > 0 && size <= capacity) {
+                    auto* begin = static_cast<BYTE*>(data);
+                    png.assign(begin, begin + size);
+                    GlobalUnlock(handle);
+                } else {
+                    if (data) GlobalUnlock(handle);
+                    success = false;
+                }
+            } else {
+                success = false;
             }
         }
     }
 
-    bool success = found && image.Save(stream, &pngEncoder, nullptr) == Ok;
-    if (success) {
-        HGLOBAL handle = nullptr;
-        if (SUCCEEDED(GetHGlobalFromStream(stream, &handle))) {
-            SIZE_T size = GlobalSize(handle);
-            void* data = GlobalLock(handle);
-            if (data && size) {
-                auto* begin = static_cast<BYTE*>(data);
-                png.assign(begin, begin + size);
-                GlobalUnlock(handle);
-            } else success = false;
-        } else success = false;
-    }
     stream->Release();
+    DeleteObject(bitmap);
     return success && !png.empty();
 }
 

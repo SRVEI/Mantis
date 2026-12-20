@@ -14,6 +14,24 @@
 // Read-only diagnostics for the Wi-Fi network this machine is currently
 // connected to. This program never reads saved profiles or passwords.
 
+class WinsockSession {
+public:
+    WinsockSession() : result_(WSAStartup(MAKEWORD(2, 2), &data_)) {}
+    ~WinsockSession() {
+        if (result_ == 0) WSACleanup();
+    }
+
+    WinsockSession(const WinsockSession&) = delete;
+    WinsockSession& operator=(const WinsockSession&) = delete;
+
+    bool started() const { return result_ == 0; }
+    int error() const { return result_; }
+
+private:
+    WSADATA data_{};
+    int result_;
+};
+
 static std::string toUtf8(const std::wstring& text) {
     if (text.empty()) return {};
     int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
@@ -173,23 +191,35 @@ static void printInterfaceInfo(HANDLE client, const WLAN_INTERFACE_INFO& interfa
     std::printf("  GUID: %s\n", guidToString(interfaceInfo.InterfaceGuid).c_str());
 
     WLAN_INTERFACE_STATE state = wlan_interface_state_not_ready;
-    DWORD stateSize = sizeof(state);
-    if (WlanQueryInterface(client, &interfaceInfo.InterfaceGuid, wlan_intf_opcode_interface_state,
-                           nullptr, &stateSize, reinterpret_cast<PVOID*>(&state), nullptr) ==
-        ERROR_SUCCESS) {
-        const char* stateName = "Unknown";
-        switch (state) {
-            case wlan_interface_state_connected: stateName = "Connected"; break;
-            case wlan_interface_state_ad_hoc_network_formed: stateName = "Ad-hoc network"; break;
-            case wlan_interface_state_disconnecting: stateName = "Disconnecting"; break;
-            case wlan_interface_state_disconnected: stateName = "Disconnected"; break;
-            case wlan_interface_state_associating: stateName = "Associating"; break;
-            case wlan_interface_state_discovering: stateName = "Discovering"; break;
-            case wlan_interface_state_authenticating: stateName = "Authenticating"; break;
-            default: break;
-        }
-        std::printf("  State: %s\n", stateName);
+    DWORD stateSize = 0;
+    PVOID stateData = nullptr;
+    const DWORD stateResult = WlanQueryInterface(
+        client, &interfaceInfo.InterfaceGuid, wlan_intf_opcode_interface_state,
+        nullptr, &stateSize, &stateData, nullptr);
+
+    if (stateResult != ERROR_SUCCESS || !stateData ||
+        stateSize < sizeof(WLAN_INTERFACE_STATE)) {
+        std::printf("  State: Unknown (WlanQueryInterface error %lu)\n\n",
+                    stateResult == ERROR_SUCCESS ? ERROR_INVALID_DATA : stateResult);
+        if (stateData) WlanFreeMemory(stateData);
+        return;
     }
+
+    state = *static_cast<WLAN_INTERFACE_STATE*>(stateData);
+    WlanFreeMemory(stateData);
+
+    const char* stateName = "Unknown";
+    switch (state) {
+        case wlan_interface_state_connected: stateName = "Connected"; break;
+        case wlan_interface_state_ad_hoc_network_formed: stateName = "Ad-hoc network"; break;
+        case wlan_interface_state_disconnecting: stateName = "Disconnecting"; break;
+        case wlan_interface_state_disconnected: stateName = "Disconnected"; break;
+        case wlan_interface_state_associating: stateName = "Associating"; break;
+        case wlan_interface_state_discovering: stateName = "Discovering"; break;
+        case wlan_interface_state_authenticating: stateName = "Authenticating"; break;
+        default: break;
+    }
+    std::printf("  State: %s\n", stateName);
 
     if (state != wlan_interface_state_connected) {
         std::printf("\n");
@@ -203,6 +233,7 @@ static void printInterfaceInfo(HANDLE client, const WLAN_INTERFACE_INFO& interfa
                            nullptr, &dataSize, reinterpret_cast<PVOID*>(&connection), nullptr);
     if (queryResult != ERROR_SUCCESS || !connection) {
         std::printf("  Connection details unavailable (error %lu)\n\n", queryResult);
+        if (connection) WlanFreeMemory(connection);
         return;
     }
 
@@ -244,8 +275,8 @@ static void printInterfaceInfo(HANDLE client, const WLAN_INTERFACE_INFO& interfa
                         static_cast<unsigned long>(entry.usBeaconPeriod));
             break;
         }
-        WlanFreeMemory(bssList);
     }
+    if (bssList) WlanFreeMemory(bssList);
 
     printIpConfiguration(interfaceInfo.InterfaceGuid);
     std::printf("\n");
@@ -253,6 +284,12 @@ static void printInterfaceInfo(HANDLE client, const WLAN_INTERFACE_INFO& interfa
 }
 
 int wmain() {
+    WinsockSession winsock;
+    if (!winsock.started()) {
+        std::fprintf(stderr, "Cannot initialize Winsock (error %d).\n", winsock.error());
+        return 1;
+    }
+
     DWORD negotiatedVersion = 0;
     HANDLE client = nullptr;
     DWORD result = WlanOpenHandle(2, nullptr, &negotiatedVersion, &client);
@@ -266,6 +303,7 @@ int wmain() {
     result = WlanEnumInterfaces(client, nullptr, &interfaces);
     if (result != ERROR_SUCCESS || !interfaces) {
         std::fprintf(stderr, "Cannot enumerate wireless interfaces (error %lu).\n", result);
+        if (interfaces) WlanFreeMemory(interfaces);
         WlanCloseHandle(client, nullptr);
         return 1;
     }

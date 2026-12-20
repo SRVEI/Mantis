@@ -48,19 +48,35 @@ bool IsElevated() {
     return ok && elevation.TokenIsElevated != 0;
 }
 
-// Jalankan ulang program ini dengan hak admin (memunculkan UAC sekali).
-bool RelaunchElevated(const std::wstring& arguments) {
+// Relaunch with administrator rights and propagate the elevated process exit code.
+bool RelaunchElevated(const std::wstring& arguments, DWORD& exitCode) {
     wchar_t self[MAX_PATH]{};
     const DWORD length = GetModuleFileNameW(nullptr, self, MAX_PATH);
     if (length == 0 || length >= MAX_PATH) return false;
 
     SHELLEXECUTEINFOW info{};
     info.cbSize = sizeof(info);
+    info.fMask = SEE_MASK_NOCLOSEPROCESS;
     info.lpVerb = L"runas";
     info.lpFile = self;
     info.lpParameters = arguments.empty() ? nullptr : arguments.c_str();
     info.nShow = SW_SHOWNORMAL;
-    return ShellExecuteExW(&info) != FALSE;
+    if (!ShellExecuteExW(&info)) return false;
+    if (!info.hProcess) return false;
+
+    const DWORD waitResult = WaitForSingleObject(info.hProcess, INFINITE);
+    if (waitResult != WAIT_OBJECT_0) {
+        const DWORD error = waitResult == WAIT_FAILED ? GetLastError() : ERROR_GEN_FAILURE;
+        CloseHandle(info.hProcess);
+        SetLastError(error);
+        return false;
+    }
+
+    const BOOL gotExitCode = GetExitCodeProcess(info.hProcess, &exitCode);
+    const DWORD error = gotExitCode ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(info.hProcess);
+    if (!gotExitCode) SetLastError(error);
+    return gotExitCode != FALSE;
 }
 
 // Jalankan schtasks.exe tanpa jendela dan kembalikan exit code-nya.
@@ -193,13 +209,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int) {
     const bool uninstall = arguments == L"uninstall";
 
     if (!IsElevated()) {
-        if (!RelaunchElevated(arguments)) {
+        DWORD elevatedExitCode = 1;
+        if (!RelaunchElevated(arguments, elevatedExitCode)) {
+            const DWORD error = GetLastError();
             MessageBoxW(nullptr,
-                L"Butuh hak administrator untuk mengatur autostart.",
+                (L"Gagal menjalankan proses dengan hak administrator (kode " +
+                 std::to_wstring(error) + L").").c_str(),
                 APP_TITLE, MB_ICONERROR);
             return 1;
         }
-        return 0;
+        return static_cast<int>(elevatedExitCode);
     }
 
     return uninstall ? Uninstall() : Install();

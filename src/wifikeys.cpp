@@ -178,7 +178,21 @@ std::wstring profileNameFromWifiInfo() {
         return std::wstring();
     }
 
-    const std::wstring dump = runProcess(self, L"\"" + self + L"\"");
+    // wifiinfo.exe ada di folder yang sama dengan program ini.
+    std::wstring wifiInfoPath = self;
+    const size_t slash = wifiInfoPath.find_last_of(L"\\/");
+    if (slash != std::wstring::npos)
+        wifiInfoPath.resize(slash + 1);
+    else
+        wifiInfoPath.clear();
+    wifiInfoPath += L"wifiinfo.exe";
+
+    if (::GetFileAttributesW(wifiInfoPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        sayln(L"[!] wifiinfo.exe tidak ditemukan di folder program.");
+        return std::wstring();
+    }
+
+    const std::wstring dump = runProcess(wifiInfoPath, L"\"" + wifiInfoPath + L"\"");
     if (dump.empty()) {
         sayln(L"[!] Keluaran wifiinfo kosong atau gagal dijalankan.");
         return std::wstring();
